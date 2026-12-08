@@ -68,11 +68,18 @@ unzip -n private/runs/NOTEBOOK/run.zip -d private/runs/NOTEBOOK
 
 Start with a small shard. Increase the work and shard coverage after the smoke run. The worker stops after at most ten hours and preserves completed checkpoints. Pass the downloaded `run` directories to `collect`.
 
-Check placement against the live top-50 cutoff and submit only after passing both local validators.
+Check placement against the live rank-49 cutoff and submit only after passing both local validators.
 
 ```sh
 python solver/submit_top50.py data/puzzles.csv private/best.csv
 python solver/submit_top50.py data/puzzles.csv private/best.csv --submit
 ```
 
-The second command uploads only if the candidate strictly beats the 50th-place score. Confirm actual placement in Kaggle after scoring. Each submission message includes the verified score and exact CSV hash.
+The second command uploads only if the candidate strictly beats the 49th-place score. Confirm actual placement in Kaggle after scoring. Each submission message includes the verified score and exact CSV hash.
+
+For a joint search, seed the run with a complete, locally generated portfolio. The solver validates the input and records its hash in the checkpoint manifest.
+
+```sh
+"$solver" solve data/puzzles.csv private/runs/joint \
+  --operator joint --incumbent private/candidate.csv --workers 8 --work 12
+```

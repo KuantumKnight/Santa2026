@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const BUILD: &str = env!("SANTA_BUILD");
-const USAGE: &str = "santa-search solve PUZZLES.csv RUN_DIR [--workers N] [--seed N] [--work N] [--shard INDEX/COUNT] [--operator mixed|construct|cone|cross] [--family all|small|medium|large]\n       santa-search collect PUZZLES.csv OUTPUT.csv RUN_DIR...";
+const USAGE: &str = "santa-search solve PUZZLES.csv RUN_DIR [--workers N] [--seed N] [--work N] [--shard INDEX/COUNT] [--operator mixed|construct|cone|cross|joint] [--incumbent ORIGINAL.csv] [--family all|small|medium|large]\n       santa-search collect PUZZLES.csv OUTPUT.csv RUN_DIR...";
 
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct Manifest {
@@ -23,6 +23,8 @@ struct Manifest {
     shard: (usize, usize),
     operator: String,
     family: String,
+    #[serde(default)]
+    incumbent: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -83,6 +85,7 @@ fn solve_one(
     path: &Path,
     manifest: &Manifest,
     operator: &'static str,
+    incumbent: Option<&Program>,
 ) -> Result<()> {
     if !path.exists() {
         let outcome = search::solve(
@@ -90,6 +93,7 @@ fn solve_one(
             mix_seed(manifest.seed, &puzzle.id),
             manifest.work,
             operator,
+            incumbent,
         );
         let program = outcome
             .program
@@ -136,6 +140,7 @@ fn solve(puzzles_path: &Path, run: &Path, args: &[String]) -> Result<()> {
     let mut shard = (0usize, 1usize);
     let mut operator = "mixed";
     let mut selected_family = "all";
+    let mut incumbent_path = None;
     for pair in args.chunks(2) {
         let [key, value] = pair else {
             return Err(USAGE.into());
@@ -151,12 +156,14 @@ fn solve(puzzles_path: &Path, run: &Path, args: &[String]) -> Result<()> {
             "--family" if ["all", "small", "medium", "large"].contains(&value.as_str()) => {
                 selected_family = value;
             }
+            "--incumbent" => incumbent_path = Some(Path::new(value)),
             "--operator" => {
                 operator = match value.as_str() {
                     "mixed" => "mixed",
                     "construct" => "construct",
                     "cone" => "cone",
                     "cross" => "cross",
+                    "joint" => "joint",
                     _ => return Err(USAGE.into()),
                 }
             }
@@ -170,6 +177,10 @@ fn solve(puzzles_path: &Path, run: &Path, args: &[String]) -> Result<()> {
     }
     let puzzles = read_puzzles(puzzles_path)?;
     let input = digest(puzzles_path)?;
+    let incumbent = incumbent_path.map(read_programs).transpose()?;
+    if let Some(programs) = &incumbent {
+        score(&puzzles, programs)?;
+    }
     fs::create_dir_all(run)?;
     let manifest_path = run.join("manifest.json");
     let manifest = Manifest {
@@ -180,6 +191,7 @@ fn solve(puzzles_path: &Path, run: &Path, args: &[String]) -> Result<()> {
         shard,
         operator: operator.into(),
         family: selected_family.into(),
+        incumbent: incumbent_path.map(digest).transpose()?,
     };
     atomic(&manifest_path, &manifest)?;
     if load::<Manifest>(&manifest_path)? != manifest {
@@ -206,7 +218,15 @@ fn solve(puzzles_path: &Path, run: &Path, args: &[String]) -> Result<()> {
                         jobs.get(cursor.fetch_add(1, Ordering::Relaxed))
                     {
                         let path = run.join(format!("{index:05}.json"));
-                        if let Err(err) = solve_one(puzzle, &path, &manifest, operator) {
+                        if let Err(err) = solve_one(
+                            puzzle,
+                            &path,
+                            &manifest,
+                            operator,
+                            incumbent
+                                .as_ref()
+                                .and_then(|programs| programs.get(&puzzle.id)),
+                        ) {
                             failures.push(format!("{}: {err}", puzzle.id));
                         }
                     }

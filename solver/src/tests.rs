@@ -85,8 +85,8 @@ fn matches_tiny_oracle_and_reuses_intermediate() {
         puzzle(vec![3, 5], vec![8, 13, 21], 25),
         puzzle(vec![6, 3], vec![2, 4, 8], 24),
     ] {
-        let first = search::solve(&p, 19, 6, "mixed").program.unwrap();
-        let second = search::solve(&p, 19, 6, "mixed").program.unwrap();
+        let first = search::solve(&p, 19, 6, "mixed", None).program.unwrap();
+        let second = search::solve(&p, 19, 6, "mixed", None).program.unwrap();
         assert_eq!(first, second);
         assert_eq!(first.len(), tiny_optimum(&p));
         assert!(independent_replay(&p, &first));
@@ -101,7 +101,7 @@ fn handles_large_values_and_occupied_initial_registers() {
         santa2026::MAX_VALUE,
     );
     p.targets.extend([14, 14, 55]);
-    let program = search::solve(&p, 17, 5, "mixed").program.unwrap();
+    let program = search::solve(&p, 17, 5, "mixed", None).program.unwrap();
     assert!(independent_replay(&p, &program));
     assert_eq!(evaluate(&p, &program).unwrap(), program.len());
 }
@@ -134,4 +134,21 @@ fn rejects_cycles_and_checks_register_limit() {
             assert!(program.is_none());
         }
     }
+}
+
+#[test]
+fn joint_search_improves_a_valid_incumbent_with_shared_outputs() {
+    let p = puzzle(vec![3, 5], vec![8, 13, 21], 25);
+    let baseline = vec![
+        Instruction('+', 0, 1, 2),
+        Instruction('+', 1, 2, 3),
+        Instruction('+', 1, 3, 4),
+        Instruction('+', 0, 4, 4),
+    ];
+    assert!(independent_replay(&p, &baseline));
+    let result = search::solve(&p, 19, 4, "joint", Some(&baseline))
+        .program
+        .unwrap();
+    assert!(independent_replay(&p, &result));
+    assert_eq!(result.len(), tiny_optimum(&p));
 }

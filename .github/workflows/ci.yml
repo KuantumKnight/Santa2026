@@ -16,3 +16,4 @@ jobs:
       - run: cargo test --locked --all-targets --manifest-path solver/Cargo.toml
       - run: cargo clippy --locked --all-targets --manifest-path solver/Cargo.toml
       - run: cargo build --locked --release --manifest-path solver/Cargo.toml
+      - run: python3 -m unittest discover -s solver -p test_submit_top50.py

@@ -61,6 +61,8 @@ struct SearchBias<'a> {
     offset: usize,
     one_step: &'a Recipes,
     shared_factors: &'a [u64],
+    cheap: &'a Recipes,
+    joint: bool,
 }
 
 fn starter_recipes(puzzle: &Puzzle) -> Recipes {
@@ -78,6 +80,117 @@ fn starter_recipes(puzzle: &Puzzle) -> Recipes {
         }
     }
     recipes
+}
+
+fn cheap_frontier(puzzle: &Puzzle, one_step: &Recipes) -> Recipes {
+    let mut cheap = Recipes::new();
+    for &a in one_step.keys().take(32) {
+        for &b in &puzzle.starting_values {
+            for op in [
+                Op('+', a, b),
+                Op('-', a, b),
+                Op('-', b, a),
+                Op('*', a, b),
+                Op('/', a, b),
+                Op('/', b, a),
+            ] {
+                if let Some(value) = op.value(puzzle.value_limit)
+                    && !one_step.contains_key(&value)
+                    && !puzzle.starting_values.contains(&value)
+                {
+                    cheap.entry(value).or_insert(op);
+                }
+            }
+        }
+    }
+    cheap
+}
+
+fn materialize(
+    graph: &mut Recipes,
+    puzzle: &Puzzle,
+    value: u64,
+    bias: SearchBias<'_>,
+) -> Option<()> {
+    if graph.contains_key(&value) || puzzle.starting_values.contains(&value) {
+        return Some(());
+    }
+    let &op @ Op(_, a, b) = bias
+        .one_step
+        .get(&value)
+        .or_else(|| bias.cheap.get(&value))?;
+    materialize(graph, puzzle, a, bias)?;
+    materialize(graph, puzzle, b, bias)?;
+    insert(graph, puzzle, op)?;
+    Some(())
+}
+
+fn indexed_candidates(
+    puzzle: &Puzzle,
+    graph: &Recipes,
+    target: u64,
+    bias: SearchBias<'_>,
+) -> Vec<Recipes> {
+    let mut candidates = Vec::new();
+    let mut best = graph.len() + 5;
+    for a in graph
+        .keys()
+        .copied()
+        .chain(puzzle.starting_values.iter().copied())
+        .chain(bias.cheap.keys().copied().take(128))
+    {
+        for op in [
+            target
+                .checked_sub(a)
+                .filter(|&v| v > 0)
+                .map(|v| Op('+', a, v)),
+            a.checked_sub(target)
+                .filter(|&v| v > 0)
+                .map(|v| Op('-', a, v)),
+            target.is_multiple_of(a).then_some(Op('*', a, target / a)),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let Op(_, _, b) = op;
+            if b == target
+                || a == target
+                || !(graph.contains_key(&b)
+                    || puzzle.starting_values.contains(&b)
+                    || bias.one_step.contains_key(&b)
+                    || bias.cheap.contains_key(&b))
+            {
+                continue;
+            }
+            let mut candidate = graph.clone();
+            if materialize(&mut candidate, puzzle, a, bias).is_some()
+                && materialize(&mut candidate, puzzle, b, bias).is_some()
+                && insert(&mut candidate, puzzle, op) == Some(target)
+                && candidate.len() <= best
+            {
+                best = candidate.len();
+                candidates.push(candidate);
+                if candidates.len() == 4 {
+                    return candidates;
+                }
+            }
+        }
+    }
+    candidates
+}
+
+fn incumbent_graph(puzzle: &Puzzle, program: &Program) -> Option<Recipes> {
+    evaluate(puzzle, program).ok()?;
+    let mut registers = [0; santa2026::REGISTERS];
+    registers[..puzzle.starting_values.len()].copy_from_slice(&puzzle.starting_values);
+    let mut graph = Recipes::new();
+    for &Instruction(symbol, a, b, output) in program {
+        let op = Op(symbol, registers[a], registers[b]);
+        let value = op.value(puzzle.value_limit)?;
+        registers[output] = value;
+        graph.entry(value).or_insert(op);
+    }
+    prune(puzzle, &graph)
 }
 
 fn shared_factors(targets: &[u64]) -> Vec<u64> {
@@ -277,6 +390,9 @@ fn backward(puzzle: &Puzzle, graph: &Recipes, target: u64) -> Vec<Recipes> {
 
 fn options(puzzle: &Puzzle, graph: &Recipes, target: u64, bias: SearchBias<'_>) -> Vec<Recipes> {
     let mut candidates = backward(puzzle, graph, target);
+    if bias.joint && !graph.contains_key(&target) && !puzzle.starting_values.contains(&target) {
+        candidates.extend(indexed_candidates(puzzle, graph, target, bias));
+    }
     for step in [0, 1, 3, 6] {
         let mut candidate = graph.clone();
         let base = BASES[(bias.offset + step) % BASES.len()];
@@ -383,6 +499,53 @@ fn rebuild(
     beam
 }
 
+fn joint_rebuild(
+    puzzle: &Puzzle,
+    graph: &Recipes,
+    roots: &[u64],
+    bias: SearchBias<'_>,
+) -> Vec<Recipes> {
+    let mut beam = vec![graph.clone()];
+    let mut missing = Vec::new();
+    while !beam.is_empty() {
+        let mut next = Vec::new();
+        let mut finished = true;
+        for state in &beam {
+            missing.clear();
+            missing.extend(roots.iter().copied().filter(|target| {
+                !state.contains_key(target) && !puzzle.starting_values.contains(target)
+            }));
+            if missing.is_empty() {
+                next.push(state.clone());
+                continue;
+            }
+            finished = false;
+            for &target in missing.iter().take(2) {
+                next.extend(options(puzzle, state, target, bias));
+            }
+        }
+        if finished {
+            return next;
+        }
+        next.sort_unstable_by(|a, b| {
+            let rank = |g: &Recipes| {
+                g.len()
+                    + roots
+                        .iter()
+                        .filter(|&target| {
+                            !g.contains_key(target) && !puzzle.starting_values.contains(target)
+                        })
+                        .count()
+            };
+            (rank(a), a).cmp(&(rank(b), b))
+        });
+        next.dedup();
+        next.truncate(4);
+        beam = next;
+    }
+    beam
+}
+
 fn search_small_cut(
     puzzle: &Puzzle,
     graph: &Recipes,
@@ -467,11 +630,28 @@ pub struct Trial {
     pub micros: u64,
 }
 
-pub fn solve(puzzle: &Puzzle, seed: u64, work: usize, operator: &'static str) -> Outcome {
+pub fn solve(
+    puzzle: &Puzzle,
+    seed: u64,
+    work: usize,
+    operator: &'static str,
+    incumbent: Option<&Program>,
+) -> Outcome {
     let mut random = Random(seed);
     let one_step = starter_recipes(puzzle);
-    let mut best = streaming(puzzle);
+    let mut best = incumbent.cloned().or_else(|| streaming(puzzle));
     let mut pool = Vec::<(usize, Recipes)>::new();
+    if let Some(program) = incumbent
+        && let Some(graph) = incumbent_graph(puzzle, program)
+    {
+        pool.push((program.len(), graph));
+    }
+    let joint = operator == "joint";
+    let cheap = if joint {
+        cheap_frontier(puzzle, &one_step)
+    } else {
+        Recipes::new()
+    };
     let mut roots: Vec<_> = puzzle
         .targets
         .iter()
@@ -484,7 +664,9 @@ pub fn solve(puzzle: &Puzzle, seed: u64, work: usize, operator: &'static str) ->
     for attempt in 0..work {
         let started = std::time::Instant::now();
         let before = best.as_ref().map(Vec::len);
-        let mode = if pool.is_empty() || attempt == 0 {
+        let mode = if joint {
+            "joint"
+        } else if pool.is_empty() || attempt == 0 {
             "construct"
         } else if operator != "mixed" {
             operator
@@ -499,6 +681,8 @@ pub fn solve(puzzle: &Puzzle, seed: u64, work: usize, operator: &'static str) ->
             offset: random.next(BASES.len()),
             one_step: &one_step,
             shared_factors: &shared_factors,
+            cheap: &cheap,
+            joint,
         };
         if attempt == 0 {
             roots.sort_unstable();
@@ -508,6 +692,29 @@ pub fn solve(puzzle: &Puzzle, seed: u64, work: usize, operator: &'static str) ->
             }
         }
         let candidates = match mode {
+            "joint" => {
+                let mut frozen = Recipes::new();
+                if !pool.is_empty() && attempt % 3 != 2 {
+                    let original = &pool[random.next(pool.len())].1;
+                    frozen = original.clone();
+                    let mut hubs: Vec<_> = original.keys().copied().collect();
+                    for _ in 0..hubs.len().min(12) {
+                        let hub = hubs.swap_remove(random.next(hubs.len()));
+                        let reduced = cut(&frozen, hub);
+                        let lost = roots
+                            .iter()
+                            .filter(|&r| original.contains_key(r) && !reduced.contains_key(r))
+                            .count();
+                        if lost <= 8 {
+                            frozen = reduced;
+                        }
+                        if (2..=8).contains(&lost) {
+                            break;
+                        }
+                    }
+                }
+                joint_rebuild(puzzle, &frozen, &roots, bias)
+            }
             "cross" => {
                 let mut mixed = pool[0].1.clone();
                 for (&value, &recipe) in &pool[random.next(pool.len())].1 {
