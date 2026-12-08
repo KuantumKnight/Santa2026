@@ -1,0 +1,16 @@
+/target/
+/data/
+/results/
+/submissions/
+/experiments/
+/private/
+*.csv
+*.zip
+*.jsonl
+*.log
+.env
+.env.*
+kaggle.json
+.kaggle/
+*.profraw
+.DS_Store
