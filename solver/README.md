@@ -83,3 +83,5 @@ For a joint search, seed the run with a complete, locally generated portfolio. T
 "$solver" solve data/puzzles.csv private/runs/joint \
   --operator joint --incumbent private/candidate.csv --workers 8 --work 12
 ```
+
+Use `--operator joint-guided` to prioritize targets linked by a small difference or an exact small quotient. `joint` uses input order for its two alternatives.

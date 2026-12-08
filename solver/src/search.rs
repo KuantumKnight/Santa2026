@@ -339,8 +339,10 @@ fn backward(puzzle: &Puzzle, graph: &Recipes, target: u64) -> Vec<Recipes> {
     const DEPTH: usize = 3;
     let mut frontier = vec![(target, [None::<(u64, Op)>; DEPTH])];
     let mut solutions = Vec::new();
+    let rank = |value: u64| (value.ilog2(), value.count_ones(), value);
+    const WIDTH: usize = 10;
     for depth in 0..DEPTH {
-        let mut next = Vec::new();
+        let mut next: Vec<(u64, [_; DEPTH])> = Vec::with_capacity(WIDTH + 1);
         for (value, path) in frontier {
             for anchor in known.iter().copied() {
                 let limit = puzzle.value_limit;
@@ -373,16 +375,27 @@ fn backward(puzzle: &Puzzle, graph: &Recipes, target: u64) -> Vec<Recipes> {
                             return solutions;
                         }
                     } else if depth + 1 < DEPTH {
-                        next.push((needed, path));
+                        let key = rank(needed);
+                        if next.len() == WIDTH && key > rank(next[WIDTH - 1].0) {
+                            continue;
+                        }
+                        match next.binary_search_by_key(&key, |&(value, _)| rank(value)) {
+                            Ok(index) => {
+                                if path < next[index].1 {
+                                    next[index].1 = path;
+                                }
+                            }
+                            Err(index) => {
+                                next.insert(index, (needed, path));
+                                if next.len() > WIDTH {
+                                    next.pop();
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-        next.sort_unstable_by(|(a, path_a), (b, path_b)| {
-            (a.ilog2(), a.count_ones(), a, path_a).cmp(&(b.ilog2(), b.count_ones(), b, path_b))
-        });
-        next.dedup_by_key(|entry| entry.0);
-        next.truncate(10);
         frontier = next;
     }
     solutions
@@ -499,11 +512,35 @@ fn rebuild(
     beam
 }
 
+fn companion(targets: &[u64]) -> Option<u64> {
+    targets
+        .iter()
+        .copied()
+        .skip(1)
+        .map(|value| {
+            let score = targets
+                .iter()
+                .copied()
+                .filter(|&peer| {
+                    if value == peer {
+                        return false;
+                    }
+                    let (hi, lo) = (value.max(peer), value.min(peer));
+                    hi - lo <= hi / 128 || (hi.is_multiple_of(lo) && hi / lo <= 64)
+                })
+                .count();
+            (score, std::cmp::Reverse(value))
+        })
+        .max()
+        .map(|(_, value)| value.0)
+}
+
 fn joint_rebuild(
     puzzle: &Puzzle,
     graph: &Recipes,
     roots: &[u64],
     bias: SearchBias<'_>,
+    guided: bool,
 ) -> Vec<Recipes> {
     let mut beam = vec![graph.clone()];
     let mut missing = Vec::new();
@@ -520,7 +557,12 @@ fn joint_rebuild(
                 continue;
             }
             finished = false;
-            for &target in missing.iter().take(2) {
+            let alternative = if guided {
+                companion(&missing)
+            } else {
+                missing.get(1).copied()
+            };
+            for target in [Some(missing[0]), alternative].into_iter().flatten() {
                 next.extend(options(puzzle, state, target, bias));
             }
         }
@@ -646,7 +688,7 @@ pub fn solve(
     {
         pool.push((program.len(), graph));
     }
-    let joint = operator == "joint";
+    let joint = matches!(operator, "joint" | "joint-guided");
     let cheap = if joint {
         cheap_frontier(puzzle, &one_step)
     } else {
@@ -665,7 +707,7 @@ pub fn solve(
         let started = std::time::Instant::now();
         let before = best.as_ref().map(Vec::len);
         let mode = if joint {
-            "joint"
+            operator
         } else if pool.is_empty() || attempt == 0 {
             "construct"
         } else if operator != "mixed" {
@@ -692,7 +734,7 @@ pub fn solve(
             }
         }
         let candidates = match mode {
-            "joint" => {
+            "joint" | "joint-guided" => {
                 let mut frozen = Recipes::new();
                 if !pool.is_empty() && attempt % 3 != 2 {
                     let original = &pool[random.next(pool.len())].1;
@@ -713,7 +755,7 @@ pub fn solve(
                         }
                     }
                 }
-                joint_rebuild(puzzle, &frozen, &roots, bias)
+                joint_rebuild(puzzle, &frozen, &roots, bias, mode == "joint-guided")
             }
             "cross" => {
                 let mut mixed = pool[0].1.clone();
@@ -781,7 +823,13 @@ pub fn solve(
 
 #[cfg(test)]
 mod shared_factor_tests {
-    use super::shared_factors;
+    use super::{companion, shared_factors};
+
+    #[test]
+    fn companion_prefers_a_group_of_related_targets() {
+        assert_eq!(companion(&[997, 201, 202, 404, 571]), Some(202));
+        assert_eq!(companion(&[997]), None);
+    }
 
     #[test]
     fn ranks_factors_shared_by_multiple_targets() {

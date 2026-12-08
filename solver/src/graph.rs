@@ -74,7 +74,6 @@ fn schedule_pinned(
     order: usize,
     pinned: &BTreeSet<u64>,
 ) -> Option<Program> {
-    let mut remaining = graph.clone();
     let mut consumers = BTreeMap::<u64, usize>::new();
     for &Op(_, a, b) in graph.values() {
         *consumers.entry(a).or_default() += 1;
@@ -90,11 +89,28 @@ fn schedule_pinned(
             free.remove(&slot);
         }
     }
+    let mut ready = BTreeSet::new();
+    let mut waits = BTreeMap::new();
+    let mut dependents = BTreeMap::<u64, Vec<u64>>::new();
+    for (&value, &Op(_, a, b)) in graph {
+        let mut missing = 0;
+        for operand in [Some(a), (a != b).then_some(b)].into_iter().flatten() {
+            if !locations.contains_key(&operand) {
+                dependents.entry(operand).or_default().push(value);
+                missing += 1;
+            }
+        }
+        if missing == 0 {
+            ready.insert(value);
+        } else {
+            waits.insert(value, missing);
+        }
+    }
     let mut program = Program::new();
-    while !remaining.is_empty() {
-        let (&value, &Op(op, a, b)) = remaining
+    while program.len() < graph.len() {
+        let (&value, &Op(op, a, b)) = ready
             .iter()
-            .filter(|(_, Op(_, a, b))| locations.contains_key(a) && locations.contains_key(b))
+            .map(|value| (value, &graph[value]))
             .max_by_key(|&(&value, &Op(_, a, b))| {
                 let released = if a == b {
                     usize::from(consumers[&a] == 2 && !pinned.contains(&a))
@@ -131,7 +147,14 @@ fn schedule_pinned(
             free.remove(&dest);
         }
         program.push(Instruction(op, left, right, dest));
-        remaining.remove(&value);
+        ready.remove(&value);
+        for dependent in dependents.remove(&value).into_iter().flatten() {
+            let missing = waits.get_mut(&dependent)?;
+            *missing -= 1;
+            if *missing == 0 {
+                ready.insert(dependent);
+            }
+        }
     }
     evaluate(puzzle, &program).ok()?;
     Some(program)
