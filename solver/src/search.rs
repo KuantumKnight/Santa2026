@@ -1,6 +1,6 @@
 use crate::graph::{Op, Recipes, emit, emit_recomputed, prune};
 use santa2026::{Instruction, Program, Puzzle, evaluate};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const BASES: [u64; 22] = [
     2, 3, 4, 5, 7, 8, 10, 11, 16, 21, 32, 64, 97, 128, 191, 256, 383, 512, 769, 1024, 1536, 2048,
@@ -60,6 +60,7 @@ fn radix(graph: &mut Recipes, puzzle: &Puzzle, target: u64, base: u64, signed: b
 struct SearchBias<'a> {
     offset: usize,
     one_step: &'a Recipes,
+    shared_factors: &'a [u64],
 }
 
 fn starter_recipes(puzzle: &Puzzle) -> Recipes {
@@ -77,6 +78,28 @@ fn starter_recipes(puzzle: &Puzzle) -> Recipes {
         }
     }
     recipes
+}
+
+fn shared_factors(targets: &[u64]) -> Vec<u64> {
+    let mut counts = BTreeMap::<u64, usize>::new();
+    for (index, &first) in targets.iter().enumerate() {
+        for &second in &targets[index + 1..] {
+            let (mut a, mut b) = (first, second);
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            if a >= 16 && a < first.min(second) {
+                *counts.entry(a).or_default() += 1;
+            }
+        }
+    }
+    let mut factors: Vec<_> = counts.into_iter().collect();
+    factors.sort_unstable_by_key(|&(factor, count)| (std::cmp::Reverse(count), factor));
+    factors
+        .into_iter()
+        .take(8)
+        .map(|(factor, _)| factor)
+        .collect()
 }
 
 // Choose each split independently. The lowest-cost split often reuses a divisor,
@@ -145,6 +168,7 @@ fn adaptive_radix(
         .take(BASES.len())
         .chain(puzzle.starting_values.iter().copied())
         .chain(bias.one_step.keys().copied())
+        .chain(bias.shared_factors.iter().copied())
         .chain(graph.range(2..=8192).map(|(&value, _)| value))
     {
         if base < 2 || base >= target {
@@ -264,6 +288,25 @@ fn options(puzzle: &Puzzle, graph: &Recipes, target: u64, bias: SearchBias<'_>) 
         let mut adaptive = graph.clone();
         if adaptive_radix(&mut adaptive, puzzle, target, bias).is_some() {
             candidates.push(adaptive);
+        }
+    }
+    let nearest = graph
+        .range(..target)
+        .next_back()
+        .into_iter()
+        .chain(graph.range(target..).next())
+        .map(|(&value, _)| value);
+    for anchor in nearest {
+        let gap = target.abs_diff(anchor);
+        if gap == 0 || gap > target / 256 {
+            continue;
+        }
+        let mut candidate = graph.clone();
+        if adaptive_radix(&mut candidate, puzzle, gap, bias).is_some() {
+            let op = if anchor < target { '+' } else { '-' };
+            if insert(&mut candidate, puzzle, Op(op, anchor, gap)).is_some() {
+                candidates.push(candidate);
+            }
         }
     }
     candidates.sort_unstable_by(|a, b| (a.len(), a).cmp(&(b.len(), b)));
@@ -436,6 +479,7 @@ pub fn solve(puzzle: &Puzzle, seed: u64, work: usize, operator: &'static str) ->
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    let shared_factors = shared_factors(&roots);
     let mut trials = Vec::new();
     for attempt in 0..work {
         let started = std::time::Instant::now();
@@ -454,6 +498,7 @@ pub fn solve(puzzle: &Puzzle, seed: u64, work: usize, operator: &'static str) ->
         let bias = SearchBias {
             offset: random.next(BASES.len()),
             one_step: &one_step,
+            shared_factors: &shared_factors,
         };
         if attempt == 0 {
             roots.sort_unstable();
@@ -524,5 +569,16 @@ pub fn solve(puzzle: &Puzzle, seed: u64, work: usize, operator: &'static str) ->
     Outcome {
         program: best,
         trials,
+    }
+}
+
+#[cfg(test)]
+mod shared_factor_tests {
+    use super::shared_factors;
+
+    #[test]
+    fn ranks_factors_shared_by_multiple_targets() {
+        assert_eq!(shared_factors(&[101 * 17, 101 * 19, 101 * 23, 31]), [101]);
+        assert!(shared_factors(&[6, 12, 19]).is_empty());
     }
 }
