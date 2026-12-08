@@ -10,6 +10,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup show
-      - run: cargo test --all-targets
-      - run: cargo clippy --all-targets
-      - run: cargo build --release
+      - run: cargo test --locked --all-targets
+      - run: cargo clippy --locked --all-targets
+      - run: cargo build --locked --release
+      - run: cargo test --locked --all-targets --manifest-path solver/Cargo.toml
+      - run: cargo clippy --locked --all-targets --manifest-path solver/Cargo.toml
+      - run: cargo build --locked --release --manifest-path solver/Cargo.toml

@@ -31,13 +31,16 @@ Merge refuses to overwrite an existing output file. For practice data use `valid
 
 - `src/lib.rs`: exact calculator replay, strict submission loading, scoring and best-program merge.
 - `src/main.rs`: CLI.
-- `docs/roadmap.md`: implementation and research priorities.
+- `solver/`: independent Rust search, checkpoints, Kaggle CPU runner, and submission check.
+- `docs/roadmap.md`: research priorities.
 - `data/`, `results/`, `private/`, `experiments/`: ignored local files.
 
 The validator uses 48 registers, positive bounded integers, exact division, read-before-write semantics, historical target coverage, and program size limits. Arithmetic intermediates use u128 so legal input values cannot overflow multiplication before checking the limit.
 
-## Status
+## Solver
 
-Starter infrastructure only. No competitive solver or official dataset is included. The validator must be checked against the official sample before trusting competition submissions. No public datasets or competitor code have been imported. The repository is public; develop unpublished algorithms in a separate private repository, or in the ignored private directory. Gitignore is not a confidentiality guarantee; inspect staged changes.
+The [solver runbook](solver/README.md) covers building the Rust search, collecting the shortest validated programs, and benchmarking against the live Kaggle leaderboard. The official sample and the generated candidates can be replayed with both the Rust validator and a separate Python interpreter.
+
+Keep official inputs, generated submissions, and checkpoints in the ignored local directories.
 
 References: [official data](https://www.kaggle.com/competitions/santa-2026/data), [evaluation](https://www.kaggle.com/competitions/santa-2026/overview/evaluation), [discussions](https://www.kaggle.com/competitions/santa-2026/discussion), [overview mirror](https://github.com/HamzaPecenek/Santa-2026---The-Elf-Calculator/blob/main/overview.txt).

@@ -1,4 +1,6 @@
 /target/
+/solver/target/
+__pycache__/
 /data/
 /results/
 /submissions/

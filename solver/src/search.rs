@@ -1,0 +1,528 @@
+use crate::graph::{Op, Recipes, emit, emit_recomputed, prune};
+use santa2026::{Instruction, Program, Puzzle, evaluate};
+use std::collections::BTreeSet;
+
+const BASES: [u64; 22] = [
+    2, 3, 4, 5, 7, 8, 10, 11, 16, 21, 32, 64, 97, 128, 191, 256, 383, 512, 769, 1024, 1536, 2048,
+];
+
+fn insert(graph: &mut Recipes, puzzle: &Puzzle, op: Op) -> Option<u64> {
+    let value = op.value(puzzle.value_limit)?;
+    if !puzzle.starting_values.contains(&value) {
+        graph.entry(value).or_insert(op);
+    }
+    Some(value)
+}
+
+fn radix(graph: &mut Recipes, puzzle: &Puzzle, target: u64, base: u64, signed: bool) -> Option<()> {
+    if graph.contains_key(&target) || puzzle.starting_values.contains(&target) {
+        return Some(());
+    }
+    let seed = puzzle.starting_values[0];
+    if target == 1 {
+        insert(graph, puzzle, Op('/', seed, seed))?;
+    } else if target < base || base > puzzle.value_limit {
+        let half = target / 2;
+        radix(graph, puzzle, half, base, false)?;
+        let even = insert(graph, puzzle, Op('+', half, half))?;
+        if !target.is_multiple_of(2) {
+            radix(graph, puzzle, 1, base, false)?;
+            insert(graph, puzzle, Op('+', even, 1))?;
+        }
+    } else {
+        let remainder = target % base;
+        let round_up = signed && remainder > base / 2 && target / base < puzzle.value_limit / base;
+        let quotient = target / base + u64::from(round_up);
+        if target == base {
+            return radix(graph, puzzle, target, base + 1, false);
+        }
+        radix(graph, puzzle, quotient, base, signed)?;
+        radix(graph, puzzle, base, base + 1, false)?;
+        let product = insert(graph, puzzle, Op('*', quotient, base))?;
+        if remainder != 0 {
+            let offset = if round_up {
+                base - remainder
+            } else {
+                remainder
+            };
+            radix(graph, puzzle, offset, base, false)?;
+            insert(
+                graph,
+                puzzle,
+                Op(if round_up { '-' } else { '+' }, product, offset),
+            )?;
+        }
+    }
+    Some(())
+}
+
+#[derive(Clone, Copy)]
+struct SearchBias<'a> {
+    offset: usize,
+    one_step: &'a Recipes,
+}
+
+fn starter_recipes(puzzle: &Puzzle) -> Recipes {
+    let mut recipes = Recipes::new();
+    for &a in &puzzle.starting_values {
+        for &b in &puzzle.starting_values {
+            for operator in ['+', '-', '*', '/'] {
+                let op = Op(operator, a, b);
+                if let Some(value) = op.value(puzzle.value_limit)
+                    && !puzzle.starting_values.contains(&value)
+                {
+                    recipes.entry(value).or_insert(op);
+                }
+            }
+        }
+    }
+    recipes
+}
+
+// Choose each split independently. The lowest-cost split often reuses a divisor,
+// a quotient, or the signed remainder produced earlier for another target.
+fn adaptive_radix(
+    graph: &mut Recipes,
+    puzzle: &Puzzle,
+    target: u64,
+    bias: SearchBias<'_>,
+) -> Option<()> {
+    let known = |value| graph.contains_key(&value) || puzzle.starting_values.contains(&value);
+    if known(target) {
+        return Some(());
+    }
+    if let Some(&op) = bias.one_step.get(&target) {
+        insert(graph, puzzle, op)?;
+        return Some(());
+    }
+    if target == 1 {
+        return radix(graph, puzzle, 1, 2, false);
+    }
+    if target <= 8192 {
+        let direct = puzzle
+            .starting_values
+            .iter()
+            .copied()
+            .chain(graph.range(1..=16384).map(|(&value, _)| value))
+            .find_map(|a| {
+                [
+                    target
+                        .checked_sub(a)
+                        .filter(|&b| b != 0)
+                        .map(|b| Op('+', a, b)),
+                    a.checked_sub(target)
+                        .filter(|&b| b != 0)
+                        .map(|b| Op('-', a, b)),
+                    target.is_multiple_of(a).then_some(Op('*', a, target / a)),
+                    a.is_multiple_of(target).then_some(Op('/', a, a / target)),
+                ]
+                .into_iter()
+                .flatten()
+                .find(|&Op(_, _, b)| known(b))
+            });
+        if let Some(op) = direct {
+            insert(graph, puzzle, op)?;
+            return Some(());
+        }
+    }
+    let estimate = |value: u64| -> u32 {
+        if value == 0 || known(value) {
+            0
+        } else if bias.one_step.contains_key(&value) {
+            3
+        } else {
+            3 + 2 * value.ilog2() + value.count_ones()
+        }
+    };
+
+    let mut best = None;
+    let mut rank = u32::MAX;
+    for base in BASES
+        .iter()
+        .copied()
+        .cycle()
+        .skip(bias.offset)
+        .take(BASES.len())
+        .chain(puzzle.starting_values.iter().copied())
+        .chain(bias.one_step.keys().copied())
+        .chain(graph.range(2..=8192).map(|(&value, _)| value))
+    {
+        if base < 2 || base >= target {
+            continue;
+        }
+        let quotient = target / base;
+        let remainder = target % base;
+        for upward in [false, true] {
+            if upward && (remainder == 0 || quotient >= puzzle.value_limit / base) {
+                continue;
+            }
+            let q = quotient + u64::from(upward);
+            let r = if upward { base - remainder } else { remainder };
+            let product = q * base;
+            let cost = if known(product) {
+                0
+            } else {
+                3 + estimate(base) + if q == base { 0 } else { estimate(q) }
+            } + if r == 0 { 0 } else { 3 + estimate(r) };
+            if cost < rank {
+                rank = cost;
+                best = Some((base, q, r, upward));
+            }
+        }
+    }
+    let Some((base, quotient, remainder, upward)) = best else {
+        return radix(graph, puzzle, target, 2, false);
+    };
+    if !known(quotient * base) {
+        adaptive_radix(graph, puzzle, base, bias)?;
+        adaptive_radix(graph, puzzle, quotient, bias)?;
+        insert(graph, puzzle, Op('*', quotient, base))?;
+    }
+    if remainder != 0 {
+        adaptive_radix(graph, puzzle, remainder, bias)?;
+        insert(
+            graph,
+            puzzle,
+            Op(if upward { '-' } else { '+' }, quotient * base, remainder),
+        )?;
+    }
+    Some(())
+}
+
+// A small, bounded backward beam. Every edge uses one already available operand.
+fn backward(puzzle: &Puzzle, graph: &Recipes, target: u64) -> Vec<Recipes> {
+    let known: BTreeSet<_> = graph
+        .keys()
+        .copied()
+        .chain(puzzle.starting_values.iter().copied())
+        .collect();
+    if known.contains(&target) {
+        return vec![graph.clone()];
+    }
+    const DEPTH: usize = 3;
+    let mut frontier = vec![(target, [None::<(u64, Op)>; DEPTH])];
+    let mut solutions = Vec::new();
+    for depth in 0..DEPTH {
+        let mut next = Vec::new();
+        for (value, path) in frontier {
+            for anchor in known.iter().copied() {
+                let limit = puzzle.value_limit;
+                let subtract = value.checked_add(anchor).filter(|&n| n <= limit);
+                let multiply = (anchor > 1 && value % anchor == 0).then_some(value / anchor);
+                let divide = (anchor > 1 && value <= limit / anchor).then(|| value * anchor);
+                let candidates = [
+                    value.checked_sub(anchor).map(|n| (n, Op('+', anchor, n))),
+                    subtract.map(|n| (n, Op('-', n, anchor))),
+                    multiply.map(|n| (n, Op('*', anchor, n))),
+                    divide.map(|n| (n, Op('/', n, anchor))),
+                    anchor.checked_sub(value).map(|n| (n, Op('-', anchor, n))),
+                    (value > 1 && anchor % value == 0)
+                        .then_some((anchor / value, Op('/', anchor, anchor / value))),
+                ];
+                for (needed, op) in candidates.into_iter().flatten() {
+                    if needed == 0
+                        || needed == value
+                        || path.iter().flatten().any(|&(v, _)| v == needed)
+                    {
+                        continue;
+                    }
+                    let mut path = path;
+                    path[depth] = Some((value, op));
+                    if known.contains(&needed) {
+                        let mut result = graph.clone();
+                        result.extend(path.into_iter().flatten());
+                        solutions.push(result);
+                        if solutions.len() == 6 {
+                            return solutions;
+                        }
+                    } else if depth + 1 < DEPTH {
+                        next.push((needed, path));
+                    }
+                }
+            }
+        }
+        next.sort_unstable_by(|(a, path_a), (b, path_b)| {
+            (a.ilog2(), a.count_ones(), a, path_a).cmp(&(b.ilog2(), b.count_ones(), b, path_b))
+        });
+        next.dedup_by_key(|entry| entry.0);
+        next.truncate(10);
+        frontier = next;
+    }
+    solutions
+}
+
+fn options(puzzle: &Puzzle, graph: &Recipes, target: u64, bias: SearchBias<'_>) -> Vec<Recipes> {
+    let mut candidates = backward(puzzle, graph, target);
+    for step in [0, 1, 3, 6] {
+        let mut candidate = graph.clone();
+        let base = BASES[(bias.offset + step) % BASES.len()];
+        if radix(&mut candidate, puzzle, target, base, step % 2 == 1).is_some() {
+            candidates.push(candidate);
+        }
+    }
+    if target > 2 {
+        let mut adaptive = graph.clone();
+        if adaptive_radix(&mut adaptive, puzzle, target, bias).is_some() {
+            candidates.push(adaptive);
+        }
+    }
+    candidates.sort_unstable_by(|a, b| (a.len(), a).cmp(&(b.len(), b)));
+    candidates.dedup();
+    candidates.truncate(4);
+    candidates
+}
+
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self, range: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
+        let mut x = self.0;
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+        ((x ^ (x >> 31)) % range as u64) as usize
+    }
+}
+
+fn rebuild(
+    puzzle: &Puzzle,
+    graph: &Recipes,
+    roots: Vec<u64>,
+    bias: SearchBias<'_>,
+) -> Vec<Recipes> {
+    let missing: Vec<_> = roots
+        .iter()
+        .copied()
+        .filter(|target| !graph.contains_key(target) && !puzzle.starting_values.contains(target))
+        .collect();
+    let mut beam = vec![graph.clone()];
+    let mut pending = roots;
+    while !pending.is_empty() {
+        // Prefer a target that a current candidate already covers.
+        let index = pending
+            .iter()
+            .position(|target| {
+                puzzle.starting_values.contains(target)
+                    || beam.iter().any(|g| g.contains_key(target))
+            })
+            .unwrap_or(0);
+        let target = pending.remove(index);
+        let mut next: Vec<_> = beam
+            .iter()
+            .flat_map(|graph| options(puzzle, graph, target, bias))
+            .collect();
+        next.sort_unstable_by(|a, b| {
+            let bound = |g: &Recipes| {
+                g.len()
+                    + pending
+                        .iter()
+                        .filter(|&v| !g.contains_key(v) && !puzzle.starting_values.contains(v))
+                        .count()
+            };
+            (bound(a), a.len(), a).cmp(&(bound(b), b.len(), b))
+        });
+        next.dedup();
+        next.truncate(3);
+        beam = next;
+    }
+    if (2..=4).contains(&missing.len())
+        && let Some(best) = beam.first()
+    {
+        let mut best = best.clone();
+        // shortcut: exact only over retained recipes and the work cap, expand after a measurable gain.
+        let mut budget = 128;
+        search_small_cut(puzzle, graph, &missing, bias, &mut best, &mut budget);
+        if best.len() < beam[0].len() {
+            beam.insert(0, best);
+            beam.truncate(3);
+        }
+    }
+    beam
+}
+
+fn search_small_cut(
+    puzzle: &Puzzle,
+    graph: &Recipes,
+    pending: &[u64],
+    bias: SearchBias<'_>,
+    best: &mut Recipes,
+    budget: &mut usize,
+) {
+    if *budget == 0 {
+        return;
+    }
+    *budget -= 1;
+    let lower_bound = graph.len()
+        + pending
+            .iter()
+            .filter(|target| !graph.contains_key(target))
+            .count();
+    if lower_bound >= best.len() {
+        return;
+    }
+    let Some((&target, remaining)) = pending.split_first() else {
+        *best = graph.clone();
+        return;
+    };
+    for candidate in options(puzzle, graph, target, bias) {
+        search_small_cut(puzzle, &candidate, remaining, bias, best, budget);
+    }
+}
+
+fn cut(graph: &Recipes, start: u64) -> Recipes {
+    let mut retained = graph.clone();
+    let mut removed = BTreeSet::from([start]);
+    while !removed.is_empty() {
+        for value in &removed {
+            retained.remove(value);
+        }
+        removed = retained
+            .iter()
+            .filter_map(|(&v, &Op(_, a, b))| {
+                (removed.contains(&a) || removed.contains(&b)).then_some(v)
+            })
+            .collect();
+    }
+    retained
+}
+
+fn streaming(puzzle: &Puzzle) -> Option<Program> {
+    let mut program = Program::new();
+    let mut targets: BTreeSet<u64> = puzzle.targets.iter().copied().collect();
+    for value in &puzzle.starting_values {
+        targets.remove(value);
+    }
+    if targets.is_empty() {
+        return Some(program);
+    }
+    program.push(Instruction('/', 0, 0, 0));
+    targets.remove(&1);
+    for target in targets {
+        let high = target.ilog2();
+        let mut register = 0;
+        for bit in (0..high).rev() {
+            program.push(Instruction('+', register, register, 1));
+            register = 1;
+            if target & (1 << bit) != 0 {
+                program.push(Instruction('+', 1, 0, 1));
+            }
+        }
+    }
+    evaluate(puzzle, &program).ok()?;
+    Some(program)
+}
+
+pub struct Outcome {
+    pub program: Option<Program>,
+    pub trials: Vec<Trial>,
+}
+
+#[derive(serde::Serialize)]
+pub struct Trial {
+    pub operator: &'static str,
+    pub saved: usize,
+    pub micros: u64,
+}
+
+pub fn solve(puzzle: &Puzzle, seed: u64, work: usize, operator: &'static str) -> Outcome {
+    let mut random = Random(seed);
+    let one_step = starter_recipes(puzzle);
+    let mut best = streaming(puzzle);
+    let mut pool = Vec::<(usize, Recipes)>::new();
+    let mut roots: Vec<_> = puzzle
+        .targets
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut trials = Vec::new();
+    for attempt in 0..work {
+        let started = std::time::Instant::now();
+        let before = best.as_ref().map(Vec::len);
+        let mode = if pool.is_empty() || attempt == 0 {
+            "construct"
+        } else if operator != "mixed" {
+            operator
+        } else if attempt % 5 == 0 {
+            "construct"
+        } else if attempt % 5 == 4 && pool.len() > 1 {
+            "cross"
+        } else {
+            "cone"
+        };
+        let bias = SearchBias {
+            offset: random.next(BASES.len()),
+            one_step: &one_step,
+        };
+        if attempt == 0 {
+            roots.sort_unstable();
+        } else {
+            for i in (1..roots.len()).rev() {
+                roots.swap(i, random.next(i + 1));
+            }
+        }
+        let candidates = match mode {
+            "cross" => {
+                let mut mixed = pool[0].1.clone();
+                for (&value, &recipe) in &pool[random.next(pool.len())].1 {
+                    if random.next(2) == 0 {
+                        mixed.insert(value, recipe);
+                    }
+                }
+                vec![mixed]
+            }
+            "cone" if !pool[0].1.is_empty() => {
+                let original = &pool[random.next(pool.len())].1;
+                let mut retained = original.clone();
+                for _ in 0..(2 + random.next(7)) {
+                    if retained.is_empty() {
+                        break;
+                    }
+                    let node = *retained.keys().nth(random.next(retained.len())).unwrap();
+                    retained = cut(&retained, node);
+                    if roots
+                        .iter()
+                        .filter(|&r| original.contains_key(r) && !retained.contains_key(r))
+                        .count()
+                        >= 2
+                    {
+                        break;
+                    }
+                }
+                rebuild(puzzle, &retained, roots.clone(), bias)
+            }
+            _ => rebuild(puzzle, &Recipes::new(), roots.clone(), bias),
+        };
+        for candidate in candidates {
+            let Some(graph) = prune(puzzle, &candidate) else {
+                continue;
+            };
+            if pool.iter().any(|(_, existing)| *existing == graph) {
+                continue;
+            }
+            let Some(program) = emit(puzzle, &graph).or_else(|| emit_recomputed(puzzle, &graph))
+            else {
+                continue;
+            };
+            if best.as_ref().is_none_or(|best| program.len() < best.len()) {
+                best = Some(program.clone());
+            }
+            pool.push((program.len(), graph));
+            pool.sort_unstable();
+            pool.truncate(5);
+        }
+        let saved = before
+            .zip(best.as_ref().map(Vec::len))
+            .map_or(0, |(a, b)| a - b);
+        trials.push(Trial {
+            operator: mode,
+            saved,
+            micros: started.elapsed().as_micros() as u64,
+        });
+    }
+    Outcome {
+        program: best,
+        trials,
+    }
+}
