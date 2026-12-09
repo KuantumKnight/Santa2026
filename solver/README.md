@@ -12,6 +12,17 @@ cargo build --release --locked --manifest-path solver/Cargo.toml
 
 Use the official sample to verify the validator. Every solver candidate is generated from the starting values in its puzzle.
 
+## Import a versioned public portfolio
+
+The importer requires a complete validated scored incumbent and an explicit dataset version. It reads public ZIP members as data, accepts only shorter programs that pass exact replay, and audits the complete result before writing `candidate.csv`.
+
+```sh
+python3 solver/public_portfolio.py data/puzzles.csv private/best.csv private/public-v822 \
+  --source goodpjw2008/santa-2026-dag-lns-programs@822
+```
+
+Version 822 is a reproducible example, not an automatic latest-version selector. The [public portfolio runbook](../docs/public-portfolio.md) covers local archives, source attribution, size limits, error reports, and input preservation. Use a new output directory for each import.
+
 ## Resumable value-set annealing
 
 The Python wrapper runs goodpjw2008's Apache-2.0 `triwalk` engine against a validated incumbent, keeps per-job checkpoints, and collects a complete submission with incumbent fallback. It can introduce new intermediate values and retain equal-length alternatives for later rounds. A candidate is accepted only after exact replay.

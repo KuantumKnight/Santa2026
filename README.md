@@ -43,6 +43,8 @@ The [solver runbook](solver/README.md) covers building the Rust search, collecti
 
 The [resumable value-set search](docs/value-set-search.md) adds a checkpointed wrapper around goodpjw2008's credited Apache-2.0 `triwalk` engine. It validates local inputs and outputs, preserves the complete incumbent, and supports collecting completed work without launching the engine.
 
+The [public portfolio importer](docs/public-portfolio.md) merges exactly replayed improvements from explicitly versioned public dataset ZIPs. It preserves the incumbent on ties, handles historical candidate rows, and records archive, member, and accepted-program hashes. Local archives can be used to reproduce an import without a download.
+
 Keep official inputs, generated submissions, and checkpoints in the ignored local directories.
 
 See the [verified search results](docs/verified-search.md) for executed regression checks, synthetic measurements, and the limits of the current evidence.
