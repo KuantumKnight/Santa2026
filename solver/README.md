@@ -1,4 +1,4 @@
-# Independent Santa search
+# Santa search tools
 
 Run commands from the workspace root. Keep competition inputs, checkpoints, and generated CSVs in the ignored local directories.
 
@@ -11,6 +11,17 @@ cargo build --release --locked --manifest-path solver/Cargo.toml
 ```
 
 Use the official sample to verify the validator. Every solver candidate is generated from the starting values in its puzzle.
+
+## Resumable value-set annealing
+
+The Python wrapper runs goodpjw2008's Apache-2.0 `triwalk` engine against a validated incumbent, keeps per-job checkpoints, and collects a complete submission with incumbent fallback. It can introduce new intermediate values and retain equal-length alternatives for later rounds. A candidate is accepted only after exact replay.
+
+```sh
+python3 solver/value_set_search.py data/puzzles.csv private/best.csv private/value-set-run \
+  --seconds 10 --workers 4 --rounds 3 --seed 400 --profile cycle --budget 900
+```
+
+The [value-set search runbook](../docs/value-set-search.md) covers compiler requirements, resume identity, collection without launching a search, target-score stopping, validation, and attribution. Longer runs can still finish without finding a shorter program; use the measured merged score in `summary.json`.
 
 ## Pilot and baseline
 

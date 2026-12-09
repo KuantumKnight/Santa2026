@@ -41,6 +41,8 @@ The validator uses 48 registers, positive bounded integers, exact division, read
 
 The [solver runbook](solver/README.md) covers building the Rust search, collecting the shortest validated programs, and benchmarking against the live Kaggle leaderboard. It includes opt-in coordinated incumbent rewrites (`closure-pair`), bounded new-helper synthesis (`recipes`), and a target-relation census. The official sample and the generated candidates can be replayed with both the Rust validator and a separate Python interpreter.
 
+The [resumable value-set search](docs/value-set-search.md) adds a checkpointed wrapper around goodpjw2008's credited Apache-2.0 `triwalk` engine. It validates local inputs and outputs, preserves the complete incumbent, and supports collecting completed work without launching the engine.
+
 Keep official inputs, generated submissions, and checkpoints in the ignored local directories.
 
 See the [verified search results](docs/verified-search.md) for executed regression checks, synthetic measurements, and the limits of the current evidence.
