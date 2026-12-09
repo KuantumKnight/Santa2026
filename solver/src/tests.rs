@@ -79,6 +79,17 @@ fn tiny_optimum(puzzle: &Puzzle) -> usize {
 }
 
 #[test]
+fn closure_drops_a_repeated_operand_only_when_no_target_needs_it() {
+    let p = puzzle(vec![3, 4], vec![12], 20);
+    let program = vec![Instruction('+', 0, 0, 2), Instruction('+', 2, 2, 2)];
+    let shorter = crate::closure::improve(&p, &program, 2).unwrap();
+    assert_eq!(shorter.len(), 1);
+    assert!(independent_replay(&p, &shorter));
+    let p = puzzle(vec![3, 4], vec![6, 12], 20);
+    assert!(crate::closure::improve(&p, &program, 2).is_none());
+}
+
+#[test]
 fn matches_tiny_oracle_and_reuses_intermediate() {
     for p in [
         puzzle(vec![3], vec![6, 36], 40),

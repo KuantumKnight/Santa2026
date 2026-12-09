@@ -1,3 +1,4 @@
+mod closure;
 mod graph;
 mod search;
 
@@ -12,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const BUILD: &str = env!("SANTA_BUILD");
-const USAGE: &str = "santa-search solve PUZZLES.csv RUN_DIR [--workers N] [--seed N] [--work N] [--shard INDEX/COUNT] [--operator mixed|construct|cone|cross|joint|joint-guided] [--incumbent ORIGINAL.csv] [--family all|small|medium|large]\n       santa-search collect PUZZLES.csv OUTPUT.csv RUN_DIR...";
+const USAGE: &str = "santa-search solve PUZZLES.csv RUN_DIR [--workers N] [--seed N] [--work N] [--shard INDEX/COUNT] [--operator mixed|construct|cone|cross|joint|joint-guided|closure] [--incumbent ORIGINAL.csv] [--family all|small|medium|large]\n       santa-search collect PUZZLES.csv OUTPUT.csv RUN_DIR...";
 
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct Manifest {
@@ -165,6 +166,7 @@ fn solve(puzzles_path: &Path, run: &Path, args: &[String]) -> Result<()> {
                     "cross" => "cross",
                     "joint" => "joint",
                     "joint-guided" => "joint-guided",
+                    "closure" => "closure",
                     _ => return Err(USAGE.into()),
                 }
             }

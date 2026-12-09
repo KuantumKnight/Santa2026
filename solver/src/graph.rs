@@ -106,6 +106,20 @@ fn schedule_pinned(
             waits.insert(value, missing);
         }
     }
+    let mut group = BTreeMap::new();
+    if order >= 8 {
+        for (index, &target) in puzzle.targets.iter().enumerate() {
+            let mut stack = vec![target];
+            while let Some(value) = stack.pop() {
+                if let Some(&Op(_, a, b)) = graph.get(&value)
+                    && let std::collections::btree_map::Entry::Vacant(entry) = group.entry(value)
+                {
+                    entry.insert(index);
+                    stack.extend([a, b]);
+                }
+            }
+        }
+    }
     let mut program = Program::new();
     while program.len() < graph.len() {
         let (&value, &Op(op, a, b)) = ready
@@ -127,7 +141,12 @@ fn schedule_pinned(
                         .wrapping_mul(0x9e3779b97f4a7c15)
                         .rotate_left(order as u32),
                 };
-                (net, tie)
+                let locality = std::cmp::Reverse(group.get(&value).copied().unwrap_or(usize::MAX));
+                if order == 8 {
+                    (locality, net, std::cmp::Reverse(usize::MAX), tie)
+                } else {
+                    (std::cmp::Reverse(usize::MAX), net, locality, tie)
+                }
             })?;
         let left = locations[&a];
         let right = locations[&b];
@@ -162,6 +181,10 @@ fn schedule_pinned(
 
 pub fn emit(puzzle: &Puzzle, graph: &Recipes) -> Option<Program> {
     (0..8).find_map(|order| schedule(puzzle, graph, order))
+}
+
+pub fn emit_grouped(puzzle: &Puzzle, graph: &Recipes) -> Option<Program> {
+    (8..10).find_map(|order| schedule(puzzle, graph, order))
 }
 
 // Replay a graph per target when its combined live set cannot be scheduled.

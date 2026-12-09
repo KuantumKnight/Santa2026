@@ -179,7 +179,7 @@ fn indexed_candidates(
     candidates
 }
 
-fn incumbent_graph(puzzle: &Puzzle, program: &Program) -> Option<Recipes> {
+pub(crate) fn incumbent_graph(puzzle: &Puzzle, program: &Program) -> Option<Recipes> {
     evaluate(puzzle, program).ok()?;
     let mut registers = [0; santa2026::REGISTERS];
     registers[..puzzle.starting_values.len()].copy_from_slice(&puzzle.starting_values);
@@ -679,6 +679,22 @@ pub fn solve(
     operator: &'static str,
     incumbent: Option<&Program>,
 ) -> Outcome {
+    if operator == "closure" {
+        let mut program = incumbent.cloned().or_else(|| streaming(puzzle));
+        let mut trials = Vec::new();
+        if let Some(current) = &program {
+            let start = std::time::Instant::now();
+            let candidate = crate::closure::improve(puzzle, current, work);
+            let saved = candidate.as_ref().map_or(0, |p| current.len() - p.len());
+            program = candidate.or(program);
+            trials.push(Trial {
+                operator,
+                saved,
+                micros: start.elapsed().as_micros() as u64,
+            });
+        }
+        return Outcome { program, trials };
+    }
     let mut random = Random(seed);
     let one_step = starter_recipes(puzzle);
     let mut best = incumbent.cloned().or_else(|| streaming(puzzle));

@@ -8,6 +8,7 @@ fn main() {
         "Cargo.toml",
         "Cargo.lock",
         "src/main.rs",
+        "src/closure.rs",
         "src/graph.rs",
         "src/search.rs",
         "../Cargo.toml",
