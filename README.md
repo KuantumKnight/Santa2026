@@ -45,6 +45,8 @@ The [resumable value-set search](docs/value-set-search.md) adds a checkpointed w
 
 The [public portfolio importer](docs/public-portfolio.md) merges exactly replayed improvements from explicitly versioned public dataset ZIPs. It preserves the incumbent on ties, handles historical candidate rows, and records archive, member, and accepted-program hashes. Local archives can be used to reproduce an import without a download.
 
+The [cross-cone search](docs/cross-cone-search.md) rebuilds exclusive dependency cones, reconsiders recipes across the whole program, and actively reuses valid equal-cost states. An optional bounded CPU depth-two index adds deeper repairs. The runner snapshots sources, records matched-budget measurements, and accepts gains only after register emission and independent replay.
+
 Keep official inputs, generated submissions, and checkpoints in the ignored local directories.
 
 See the [verified search results](docs/verified-search.md) for executed regression checks, synthetic measurements, and the limits of the current evidence.

@@ -34,6 +34,23 @@ python3 solver/value_set_search.py data/puzzles.csv private/best.csv private/val
 
 The [value-set search runbook](../docs/value-set-search.md) covers compiler requirements, resume identity, collection without launching a search, target-score stopping, validation, and attribution. Longer runs can still finish without finding a shorter program; use the measured merged score in `summary.json`.
 
+## Cross-cone rebuilding and deeper repairs
+
+The native cross-cone engine permits equal-cost cone rewrites and then changes
+recipes across the whole program. It keeps a small active pool of valid states
+with different intermediate values. The optional depth-two index adds balanced
+five-operation repairs and finishing/residual families under explicit CPU bounds.
+
+```sh
+python3 solver/crosscone_search.py data/puzzles.csv private/best.csv private/crosscone-run \
+  --seconds 6 --workers 4 --seed 124424 --d2 1 --min-cut 3 --max-cut 8
+```
+
+The [cross-cone runbook](../docs/cross-cone-search.md) explains matched comparison,
+source attribution, per-job limits, neutral states, register pressure, and actual
+score accounting. Use a new output directory for each bounded run. The complete
+candidate preserves the incumbent on ties or failed jobs.
+
 ## Pilot and baseline
 
 ```sh

@@ -1,0 +1,48 @@
+{
+  "utility_source": "https://www.kaggle.com/datasets/johntaylorai/santa-2026-gpu-io/versions/110",
+  "utility_catalog_license": "CC0: Public Domain",
+  "utility_original_source_sha256": "a00e111c3334668e0fee78896236b865ea0c2dac0fbf0305145b19894e95790f",
+  "utility_archive_sha256": "38531e2912495fbdfdd406331e9027e923b2b2ae289daaaa3c8e533cfcd7fe13",
+  "method_references": [
+    "https://www.kaggle.com/code/xinzex/santa-2026-cross-cone-cascade-lb-125-061",
+    "https://www.kaggle.com/code/nagendraadisesha/santa-2026-gpu-d2-lateral-rebuild-lb-125-190"
+  ],
+  "files": [
+    {
+      "path": "crosscone/crosscone.cpp",
+      "sha256": "cad0ae3fc4b4dc44c0642c898f7c8359478c8c737b9fb58c9bfbbbe90588f652"
+    },
+    {
+      "path": "crosscone/dag_kernel.hpp",
+      "sha256": "de5d4d51f747e4aefe94b4f99e1b1a09d4a30b592a53524e6a9219469304687a"
+    },
+    {
+      "path": "crosscone/global_closure.hpp",
+      "sha256": "4b55503d6e94cffa5ab3a6c801ed2188012a02aa891789055d0b6d481b7961aa"
+    },
+    {
+      "path": "crosscone/local_synth.hpp",
+      "sha256": "59f3a58a79dea472826fb0ec6f63cb3af5ded4741f3043e2592f253bd763f005"
+    },
+    {
+      "path": "crosscone/hot_horner.hpp",
+      "sha256": "796f1fec38fecf6aacbd90c42e2eec2c539a56ae89bbc25aba2feddb0a471f35"
+    },
+    {
+      "path": "crosscone/test_controls.cpp",
+      "sha256": "89ed479763cbc1e2311f73045199fa7c739a57c37e9dd007970d3db59f6dca85"
+    },
+    {
+      "path": "d2/d2_repair.hpp",
+      "sha256": "fd84517762b3870ddf24a4722b529e337c1d166219878e7610a61d958100377f"
+    },
+    {
+      "path": "d2/test_d2.cpp",
+      "sha256": "b2cb63e5a1d14110935b69e8ea9c584ca416a873096737be6916c529d079151f"
+    }
+  ],
+  "input_data_included": false,
+  "note": "The orchestrator, global closure, Horner query adapter and CPU D2 module are new implementations; see ../NOTICE.md.",
+  "implementation_revision": "crosscone-v2",
+  "revision_note": "Pilot-informed D2 integration: unprefixed surviving anchors; full cone budget capped at six; only cones of size at least five. Common stages unchanged."
+}
