@@ -1,5 +1,6 @@
 mod closure;
 mod graph;
+mod recipes;
 mod search;
 
 use santa2026::{
@@ -13,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const BUILD: &str = env!("SANTA_BUILD");
-const USAGE: &str = "santa-search solve PUZZLES.csv RUN_DIR [--workers N] [--seed N] [--work N] [--shard INDEX/COUNT] [--operator mixed|construct|cone|cross|joint|joint-guided|closure] [--incumbent ORIGINAL.csv] [--family all|small|medium|large]\n       santa-search collect PUZZLES.csv OUTPUT.csv RUN_DIR...";
+const USAGE: &str = "santa-search solve PUZZLES.csv RUN_DIR [--workers N] [--seed N] [--work N] [--shard INDEX/COUNT] [--operator mixed|construct|cone|cross|joint|joint-guided|closure|closure-pair|recipes] [--incumbent ORIGINAL.csv] [--family all|small|medium|large]\n       santa-search collect PUZZLES.csv OUTPUT.csv RUN_DIR...";
 
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct Manifest {
@@ -40,6 +41,8 @@ struct RunTrial {
     operator: String,
     saved: usize,
     micros: u64,
+    #[serde(default)]
+    baseline: bool,
 }
 
 fn digest(path: &Path) -> Result<String> {
@@ -107,6 +110,7 @@ fn solve_one(
                 operator: trial.operator.into(),
                 saved: trial.saved,
                 micros: trial.micros,
+                baseline: trial.baseline,
             })
             .collect();
         atomic(
@@ -167,6 +171,8 @@ fn solve(puzzles_path: &Path, run: &Path, args: &[String]) -> Result<()> {
                     "joint" => "joint",
                     "joint-guided" => "joint-guided",
                     "closure" => "closure",
+                    "closure-pair" => "closure-pair",
+                    "recipes" => "recipes",
                     _ => return Err(USAGE.into()),
                 }
             }
@@ -177,6 +183,9 @@ fn solve(puzzles_path: &Path, run: &Path, args: &[String]) -> Result<()> {
         return Err(
             "workers and work must be positive and shard index must be below shard count".into(),
         );
+    }
+    if operator == "closure-pair" && incumbent_path.is_none() {
+        return Err("closure-pair requires --incumbent ORIGINAL.csv".into());
     }
     let puzzles = read_puzzles(puzzles_path)?;
     let input = digest(puzzles_path)?;

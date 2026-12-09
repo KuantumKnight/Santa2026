@@ -63,6 +63,7 @@ struct SearchBias<'a> {
     shared_factors: &'a [u64],
     cheap: &'a Recipes,
     joint: bool,
+    short_recipes: bool,
 }
 
 fn starter_recipes(puzzle: &Puzzle) -> Recipes {
@@ -403,6 +404,9 @@ fn backward(puzzle: &Puzzle, graph: &Recipes, target: u64) -> Vec<Recipes> {
 
 fn options(puzzle: &Puzzle, graph: &Recipes, target: u64, bias: SearchBias<'_>) -> Vec<Recipes> {
     let mut candidates = backward(puzzle, graph, target);
+    if bias.short_recipes {
+        candidates.extend(crate::recipes::candidates(puzzle, graph, target));
+    }
     if bias.joint && !graph.contains_key(&target) && !puzzle.starting_values.contains(&target) {
         candidates.extend(indexed_candidates(puzzle, graph, target, bias));
     }
@@ -670,6 +674,7 @@ pub struct Trial {
     pub operator: &'static str,
     pub saved: usize,
     pub micros: u64,
+    pub baseline: bool,
 }
 
 pub fn solve(
@@ -679,18 +684,23 @@ pub fn solve(
     operator: &'static str,
     incumbent: Option<&Program>,
 ) -> Outcome {
-    if operator == "closure" {
+    if matches!(operator, "closure" | "closure-pair") {
         let mut program = incumbent.cloned().or_else(|| streaming(puzzle));
         let mut trials = Vec::new();
         if let Some(current) = &program {
             let start = std::time::Instant::now();
-            let candidate = crate::closure::improve(puzzle, current, work);
+            let candidate = if operator == "closure-pair" {
+                crate::closure::improve_coordinated(puzzle, current, work)
+            } else {
+                crate::closure::improve(puzzle, current, work)
+            };
             let saved = candidate.as_ref().map_or(0, |p| current.len() - p.len());
             program = candidate.or(program);
             trials.push(Trial {
                 operator,
                 saved,
                 micros: start.elapsed().as_micros() as u64,
+                baseline: false,
             });
         }
         return Outcome { program, trials };
@@ -726,7 +736,7 @@ pub fn solve(
             operator
         } else if pool.is_empty() || attempt == 0 {
             "construct"
-        } else if operator != "mixed" {
+        } else if !matches!(operator, "mixed" | "recipes") {
             operator
         } else if attempt % 5 == 0 {
             "construct"
@@ -741,6 +751,7 @@ pub fn solve(
             shared_factors: &shared_factors,
             cheap: &cheap,
             joint,
+            short_recipes: operator == "recipes",
         };
         if attempt == 0 {
             roots.sort_unstable();
@@ -826,9 +837,16 @@ pub fn solve(
             .zip(best.as_ref().map(Vec::len))
             .map_or(0, |(a, b)| a - b);
         trials.push(Trial {
-            operator: mode,
+            operator: if operator == "recipes" {
+                operator
+            } else {
+                mode
+            },
             saved,
             micros: started.elapsed().as_micros() as u64,
+            baseline: attempt == 0
+                && incumbent.is_none()
+                && matches!(operator, "mixed" | "construct" | "cone" | "cross"),
         });
     }
     Outcome {

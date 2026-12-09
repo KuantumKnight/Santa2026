@@ -21,7 +21,7 @@
 
 ## P3 — improvement
 - Use time-budgeted multi-start search, bottleneck prioritization, and incumbent checkpointing.
-- Benchmark with the same practice split and compute budget; report improvement per core-hour.
+- Benchmark with the same practice split and compute budget; report improvement per worker elapsed hour and label separately measured CPU time.
 - Preserve valid results on interruption and validate full scored IDs before submission.
 
 Never commit private data, programs, credentials or proprietary solver code to this public repository.

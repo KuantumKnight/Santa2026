@@ -27,14 +27,21 @@ python solver/pilot.py data/practice_puzzles.csv private/runs/practice-*
 cargo run --release -- validate-scored data/puzzles.csv private/candidate.csv
 ```
 
-Resume a run with the same seed, work, shard, operator, and family. Worker count can change. Every checkpoint contains the program and observed gains. The manifest identifies the inputs and exact build sources. Use new run directories for follow-ups. Split the requested CPU time using the fractions from the pilot. Spend exploration time on a fresh seed with `--operator mixed` and cover each family. Keep the initial complete run in future collection commands.
+Resume a run with the same seed, work, shard, operator, family, and incumbent. Worker count can change. Every checkpoint contains the program and observed gains. The manifest identifies the inputs, incumbent bytes, and exact build sources. Use new run directories after a code change or for follow-ups. Split the requested wall time using the fractions from the pilot. Spend exploration time on a fresh seed with `--operator mixed` and cover each family. Keep the initial complete run in future collection commands.
+
+Pilot rates are instructions per worker elapsed hour, not measured CPU hours. New trials explicitly mark the common unseeded constructor as `baseline`; only those trials are excluded from allocation statistics. Legacy checkpoints exclude only the first unseeded `construct` trial for the four common construction operators. Closure, joint, seeded-constructor, and `recipes` trials are counted from the first trial. Gains from different runs can overlap: use validated merged CSV lengths to measure the submission improvement.
+
+Use the same validated incumbent, puzzle set, and compute budget when comparing operators. In particular, unseeded `recipes` includes its initial construction gain, while the common constructor is excluded for the four original construction operators; those unseeded rates are not a matched comparison of incremental improvement.
 
 To execute adaptive follow-up jobs locally, pass a wall-time budget and the scored inputs to the pilot. The same worker limit applies to each time slice. Timed-out slices retain their completed checkpoints.
 
 ```sh
 python solver/pilot.py data/practice_puzzles.csv private/runs/practice-v2-* \
-  --solver "$solver" --scored data/puzzles.csv --seconds 3600 --run-root private/followups
+  --solver "$solver" --scored data/puzzles.csv --seconds 3600 --run-root private/followups \
+  --incumbent private/best.csv
 ```
+
+The optional incumbent must cover the follow-up puzzle file, not the pilot file. It is passed to every scheduled job, including exploration. Follow-ups with either closure operator require it. Each deterministic closure job runs once against those fixed bytes; new seeds do not change closure's search. Other operators can restart within their allotted slice.
 
 Compare the CSV and sample scores with the independent audit when preparing a submission.
 
@@ -85,3 +92,47 @@ For a joint search, seed the run with a complete, locally generated portfolio. T
 ```
 
 Use `--operator joint-guided` to prioritize targets linked by a small difference or an exact small quotient. `joint` uses input order for its two alternatives.
+
+## Coordinated rewrites and short recipes
+
+Both new modes are opt-in. The default `mixed` search and the original `closure` pass remain available for comparison.
+
+| Operator | Search performed | Bounds |
+| --- | --- | --- |
+| `closure` | Existing single replacements using incumbent values; each accepted graph emits a shorter program | `--work` strict rounds |
+| `closure-pair` | Original closure, then simultaneous replacements of two consumers of a shared non-target value, with a final closure cleanup after a successful pair | At most 16 rounds per phase, 64 shared nodes, 16,384 anchor scans, 8 alternatives per consumer, and 256 pair evaluations across the paired phase |
+| `recipes` | Mixed construction/cone/crossover search augmented with short fork recipes: up to two independent one-operation helpers and one final operation | 64 source anchors (including all starts), 2,048 retained helper values, 4 recipe alternatives per target expansion |
+
+`closure-pair` requires `--incumbent`. It excludes replacement operands that depend on the shared value, prunes the entire graph, allocates registers, and replays every accepted program. `recipes` can introduce new helper values; it preserves existing recipes and shares a helper when both operands use it. Its bounded search does not enumerate every possible three-instruction program. Both modes keep the best valid incumbent and accept only a strictly shorter replacement.
+
+Compare the three operators from the same immutable, complete best CSV, using fresh output paths:
+
+```sh
+sha256sum data/puzzles.csv private/best.csv
+for operator in closure closure-pair recipes; do
+  "$solver" solve data/puzzles.csv "private/runs/verified-$operator" \
+    --operator "$operator" --incumbent private/best.csv --workers 8 --work 8 --seed 19
+  "$solver" collect data/puzzles.csv "private/$operator.csv" "private/runs/verified-$operator"
+  cargo run --release -- validate-scored data/puzzles.csv "private/$operator.csv"
+  python solver/audit.py data/puzzles.csv "private/$operator.csv"
+done
+cargo run --release -- merge data/puzzles.csv private/best.csv private/closure.csv private/merged-closure.csv
+cargo run --release -- merge data/puzzles.csv private/merged-closure.csv private/closure-pair.csv private/merged-pairs.csv
+cargo run --release -- merge data/puzzles.csv private/merged-pairs.csv private/recipes.csv private/merged-recipes.csv
+cargo run --release -- validate-scored data/puzzles.csv private/merged-recipes.csv
+python solver/audit.py data/puzzles.csv private/merged-recipes.csv
+```
+
+Record elapsed time and worker count: equal `--work` values do not imply equal compute. Tune budgets on a development subset before evaluating a disjoint subset. For a baseline length `B_i` and valid candidate lengths `C_i`, count each puzzle's saving once as `B_i - min(B_i, C_i)`. Compare the paired result with the original closure result as well as the frozen baseline. A 500-instruction improvement is established only by the final validated score across all 1,000 scored IDs.
+
+## Target-relation census
+
+The census records exact target ratios, repeated differences, pair-derived GCD groups, and bounded multiplier residuals. With an incumbent, it independently replays every program and reports per-puzzle lengths and the gap above the distinct-missing-target lower bound. That gap is not an estimate of removable instructions. Input hashes and original family/design metadata are retained in the report.
+
+```sh
+python solver/target_relation_census.py --puzzles data/puzzles.csv \
+  --incumbent private/best.csv --out private/target-census.json
+python solver/target_relation_census.py --self-test
+```
+
+Use a `.csv` output suffix for one row per puzzle. Reports refuse to overwrite existing files. The tool uses only Python's standard library (Python 3.10 or newer).

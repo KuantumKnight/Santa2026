@@ -10,6 +10,7 @@ fn main() {
         "src/main.rs",
         "src/closure.rs",
         "src/graph.rs",
+        "src/recipes.rs",
         "src/search.rs",
         "../Cargo.toml",
         "../src/lib.rs",

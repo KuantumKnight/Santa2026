@@ -39,8 +39,10 @@ The validator uses 48 registers, positive bounded integers, exact division, read
 
 ## Solver
 
-The [solver runbook](solver/README.md) covers building the Rust search, collecting the shortest validated programs, and benchmarking against the live Kaggle leaderboard. The official sample and the generated candidates can be replayed with both the Rust validator and a separate Python interpreter.
+The [solver runbook](solver/README.md) covers building the Rust search, collecting the shortest validated programs, and benchmarking against the live Kaggle leaderboard. It includes opt-in coordinated incumbent rewrites (`closure-pair`), bounded new-helper synthesis (`recipes`), and a target-relation census. The official sample and the generated candidates can be replayed with both the Rust validator and a separate Python interpreter.
 
 Keep official inputs, generated submissions, and checkpoints in the ignored local directories.
+
+See the [verified search results](docs/verified-search.md) for executed regression checks, synthetic measurements, and the limits of the current evidence.
 
 References: [official data](https://www.kaggle.com/competitions/santa-2026/data), [evaluation](https://www.kaggle.com/competitions/santa-2026/overview/evaluation), [discussions](https://www.kaggle.com/competitions/santa-2026/discussion), [overview mirror](https://github.com/HamzaPecenek/Santa-2026---The-Elf-Calculator/blob/main/overview.txt).

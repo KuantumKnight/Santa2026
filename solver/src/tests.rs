@@ -163,3 +163,91 @@ fn joint_search_improves_a_valid_incumbent_with_shared_outputs() {
     assert!(independent_replay(&p, &result));
     assert_eq!(result.len(), tiny_optimum(&p));
 }
+
+#[test]
+fn recipes_mode_improves_verified_fork_examples_and_keeps_the_incumbent() {
+    let cases = [
+        (
+            puzzle(vec![9, 24, 47], vec![657], 1_000_000),
+            vec![
+                Instruction('+', 1, 2, 3),
+                Instruction('*', 0, 3, 4),
+                Instruction('+', 0, 0, 5),
+                Instruction('+', 4, 5, 6),
+            ],
+        ),
+        (
+            puzzle(vec![23, 61, 66], vec![3942], 1_000_000),
+            vec![
+                Instruction('/', 0, 0, 3),
+                Instruction('-', 2, 3, 4),
+                Instruction('*', 4, 1, 5),
+                Instruction('-', 5, 0, 6),
+            ],
+        ),
+    ];
+    for (p, incumbent) in cases {
+        assert!(independent_replay(&p, &incumbent));
+        let result = search::solve(&p, 19, 3, "recipes", Some(&incumbent));
+        assert!(
+            result
+                .trials
+                .iter()
+                .all(|t| t.operator == "recipes" && !t.baseline)
+        );
+        assert_eq!(result.trials.iter().map(|t| t.saved).sum::<usize>(), 1);
+        let program = result.program.unwrap();
+        assert_eq!(program.len(), 3);
+        assert!(independent_replay(&p, &program));
+        let rerun = search::solve(&p, 19, 3, "recipes", Some(&program));
+        assert_eq!(rerun.program.as_ref(), Some(&program));
+        assert_eq!(rerun.trials.iter().map(|t| t.saved).sum::<usize>(), 0);
+    }
+}
+
+#[test]
+fn only_common_unseeded_constructor_trials_are_baselines() {
+    let p = puzzle(vec![3, 5], vec![8], 25);
+    let incumbent = vec![Instruction('+', 0, 1, 2)];
+    for operator in ["mixed", "construct", "cone", "cross"] {
+        let unseeded = search::solve(&p, 19, 2, operator, None);
+        assert!(unseeded.trials[0].baseline, "{operator}");
+        assert!(!unseeded.trials[1].baseline, "{operator}");
+        let seeded = search::solve(&p, 19, 2, operator, Some(&incumbent));
+        assert!(seeded.trials.iter().all(|t| !t.baseline), "{operator}");
+    }
+    for operator in [
+        "closure",
+        "closure-pair",
+        "joint",
+        "joint-guided",
+        "recipes",
+    ] {
+        let outcome = search::solve(&p, 19, 2, operator, Some(&incumbent));
+        assert!(outcome.trials.iter().all(|t| !t.baseline), "{operator}");
+        assert_eq!(outcome.program, Some(incumbent.clone()), "{operator}");
+    }
+}
+
+#[test]
+fn legacy_checkpoint_trials_still_deserialize() {
+    let checkpoint: Checkpoint = serde_json::from_str(
+        r#"{"id":"toy","program":[["+",0,1,2]],"trials":[{"operator":"closure","saved":1,"micros":1000}]}"#,
+    )
+    .unwrap();
+    assert_eq!(checkpoint.trials.len(), 1);
+    assert!(!checkpoint.trials[0].baseline);
+}
+
+#[test]
+fn coordinated_cli_requires_an_incumbent_before_creating_a_run() {
+    let result = solve(
+        Path::new("missing-puzzles.csv"),
+        Path::new("missing-run"),
+        &["--operator".into(), "closure-pair".into()],
+    );
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "closure-pair requires --incumbent ORIGINAL.csv"
+    );
+}
